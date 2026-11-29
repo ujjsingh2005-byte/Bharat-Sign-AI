@@ -25,6 +25,7 @@ import {
   Trash2,
   Eye,
 } from "lucide-react";
+import { API_BASE_URL } from "../../utils/apiConfig";
 import AvatarViewer from "./AvatarViewer";
 import { registerDynamicKinematics } from "../../utils/signKinematicsEngine";
 
@@ -110,15 +111,20 @@ export default function AutoTrainingStudio() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<TrainingJob | null>(null);
 
+  const [refreshError, setRefreshError] = useState("");
+
   // Fetch all state from API
   const refreshData = async () => {
     try {
       const [vRes, jRes, mRes, sRes] = await Promise.all([
-        fetch("http://localhost:8000/training/videos"),
-        fetch("http://localhost:8000/training/jobs"),
-        fetch("http://localhost:8000/training/models"),
-        fetch("http://localhost:8000/training/dataset/summary"),
+        fetch(`${API_BASE_URL}/training/videos`),
+        fetch(`${API_BASE_URL}/training/jobs`),
+        fetch(`${API_BASE_URL}/training/models`),
+        fetch(`${API_BASE_URL}/training/dataset/summary`),
       ]);
+
+      const failedResponse = [vRes, jRes, mRes, sRes].find(response => !response.ok);
+      setRefreshError(failedResponse ? `Some training data could not be refreshed (HTTP ${failedResponse.status}). Retrying automatically.` : "");
 
       if (vRes.ok) {
         const vData = await vRes.json();
@@ -151,6 +157,7 @@ export default function AutoTrainingStudio() {
         setDatasetSummary(sData);
       }
     } catch (err) {
+      setRefreshError("Could not refresh training data. Check the API connection. Retrying automatically.");
       console.error("Failed to load training studio data:", err);
     }
   };
@@ -166,7 +173,7 @@ export default function AutoTrainingStudio() {
     if (!activeJobId) return;
     const fetchJobDetail = async () => {
       try {
-        const res = await fetch(`http://localhost:8000/training/job/${activeJobId}`);
+        const res = await fetch(`${API_BASE_URL}/training/job/${activeJobId}`);
         if (res.ok) {
           const data = await res.json();
           setActiveJob(data.job);
@@ -185,7 +192,7 @@ export default function AutoTrainingStudio() {
     if (selectedVideo && selectedVideo.label) {
       setComparisonSign(selectedVideo.label);
       // Fetch dynamic kinematics from backend
-      fetch(`http://localhost:8000/training/kinematics/${selectedVideo.label}`)
+      fetch(`${API_BASE_URL}/training/kinematics/${selectedVideo.label}`)
         .then((r) => r.json())
         .then((kData) => {
           if (kData.success && kData.kinematics) {
@@ -217,7 +224,7 @@ export default function AutoTrainingStudio() {
     formData.append("category", uploadCategory);
 
     try {
-      const res = await fetch("http://localhost:8000/training/upload", {
+      const res = await fetch(`${API_BASE_URL}/training/upload`, {
         method: "POST",
         body: formData,
       });
@@ -243,7 +250,7 @@ export default function AutoTrainingStudio() {
   const handleStartTraining = async () => {
     setIsStartingTraining(true);
     try {
-      const res = await fetch("http://localhost:8000/training/train/start", {
+      const res = await fetch(`${API_BASE_URL}/training/train/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -270,6 +277,9 @@ export default function AutoTrainingStudio() {
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
+      {refreshError && (
+        <p role="status" className="rounded-lg border border-amber-500/40 p-3 text-amber-300">{refreshError}</p>
+      )}
       {/* Studio Header */}
       <div className="rounded-3xl border border-indigo-600/40 bg-gradient-to-r from-slate-950 via-indigo-950/60 to-purple-950/40 p-8 shadow-2xl relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
@@ -486,6 +496,9 @@ export default function AutoTrainingStudio() {
               </div>
             </div>
 
+            {datasetSummary && !datasetSummary.ready_for_training && (
+              <p className="text-sm text-amber-300">Add at least two labels with two distinct processed videos per label.</p>
+            )}
             <button
               onClick={handleStartTraining}
               disabled={isStartingTraining || (datasetSummary && !datasetSummary.ready_for_training)}
@@ -554,8 +567,8 @@ export default function AutoTrainingStudio() {
                       key={`${selectedVideo.id}-${showPreviewVideo}`}
                       src={
                         showPreviewVideo && selectedVideo.status === "processed"
-                          ? `http://localhost:8000/training/video/${selectedVideo.id}/preview`
-                          : `http://localhost:8000/training/video/${selectedVideo.id}/stream`
+                          ? `${API_BASE_URL}/training/video/${selectedVideo.id}/preview`
+                          : `${API_BASE_URL}/training/video/${selectedVideo.id}/stream`
                       }
                       controls
                       autoPlay

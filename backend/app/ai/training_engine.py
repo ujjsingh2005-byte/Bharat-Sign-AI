@@ -1,9 +1,4 @@
-"""
-Asynchronous Real Training Engine
-Builds balanced datasets from uploaded videos and official INCLUDE base samples,
-trains neural temporal models (LSTM/CNN), validates accuracy without data leakage,
-computes confusion matrices, versions checkpoints, and updates live inference models.
-"""
+"""Train temporal classifiers on uploaded landmark sequences and register candidate checkpoints."""
 
 import os
 import json
@@ -21,15 +16,6 @@ from torch.utils.data import Dataset, DataLoader
 
 from app.database import get_db, MODELS_DIR, LANDMARKS_DIR
 from app.ai.include.models import INCLUDELSTM, INCLUDEFastCNN
-from app.ai.include.label_map import (
-    INCLUDE_50_LABEL_TO_ID,
-    INCLUDE_50_ID_TO_LABEL,
-    INCLUDE_50_METADATA,
-)
-from app.ai.include.weights_manager import WEIGHTS_DIR
-from app.ai.include.engine import include_sign_engine
-
-
 class KeypointSequenceDataset(Dataset):
     def __init__(self, X: np.ndarray, y: np.ndarray):
         self.X = torch.tensor(X, dtype=torch.float32)
@@ -43,14 +29,7 @@ class KeypointSequenceDataset(Dataset):
 
 
 class AsynchronousTrainingEngine:
-    """
-    Manages end-to-end asynchronous model training jobs:
-    - Thread-safe job dispatching
-    - Dataset aggregation (User uploaded videos + Base library)
-    - Stratified Train / Validation / Test split
-    - PyTorch training loop with learning rate scheduling
-    - Model validation, checkpointing, and hot-swap into live engine
-    """
+    """Dispatch and track video training jobs."""
 
     def __init__(self):
         self.active_jobs: Dict[str, Dict[str, Any]] = {}
@@ -180,93 +159,46 @@ class AsynchronousTrainingEngine:
             rows = cursor.fetchall()
             conn.close()
 
-            # 1. Map labels to Class IDs
-            # Start with standard INCLUDE 50 classes, extend dynamically with new user signs
-            label_to_id = dict(INCLUDE_50_LABEL_TO_ID)
-            id_to_label = dict(INCLUDE_50_ID_TO_LABEL)
-
-            user_samples_by_label: Dict[str, List[np.ndarray]] = {}
-
+            samples = {}
             for row in rows:
-                lbl = row["label"].strip().lower()
-                l_path = row["landmarks_filepath"]
-                if os.path.exists(l_path):
-                    try:
-                        feats = np.load(l_path)
-                        if feats.shape == (16, 134):
-                            if lbl not in user_samples_by_label:
-                                user_samples_by_label[lbl] = []
-                            user_samples_by_label[lbl].append(feats)
-                            # Register new label if not present
-                            if lbl not in label_to_id:
-                                new_id = len(label_to_id)
-                                label_to_id[lbl] = new_id
-                                id_to_label[new_id] = lbl
-                    except Exception as e:
-                        self._update_job(job_id, log_line=f"Warning: could not load {l_path}: {e}")
+                label = row["label"].strip().lower()
+                try:
+                    sequence = np.load(row["landmarks_filepath"], allow_pickle=False)
+                except (OSError, ValueError) as exc:
+                    self._update_job(job_id, log_line=f"Skipped unreadable landmarks: {exc}")
+                    continue
+                if label and sequence.shape == (16, 134) and np.isfinite(sequence).all():
+                    sequence = np.asarray(sequence, dtype=np.float32)
+                    samples.setdefault(label, {})[sequence.tobytes()] = sequence
 
+            if len(samples) < 2 or any(len(group) < 2 for group in samples.values()):
+                raise ValueError("Training needs at least two labels and two distinct processed videos per label.")
+            label_to_id = {label: i for i, label in enumerate(sorted(samples))}
+            id_to_label = {i: label for label, i in label_to_id.items()}
             num_classes = len(label_to_id)
-            self._update_job(
-                job_id,
-                log_line=f"Total classes to train: {num_classes}. User uploaded labels count: {len(user_samples_by_label)}.",
-            )
-
-            # 2. Build Dataset Matrix
-            X_list, y_list = [], []
-
-            # A. Add baseline synthetic/calibrated trajectories for all classes
-            np.random.seed(42)
-            seq_len = 16
-            input_dim = 134
-
-            for c_id in range(num_classes):
-                phase = (c_id * 2 * np.pi) / num_classes
-                t = np.linspace(0, np.pi, seq_len)
-                base_curve = np.sin(t[:, None] + phase) * 0.15
-
-                for _ in range(8):  # 8 base samples per class
-                    noise = np.random.normal(0, 0.02, size=(seq_len, input_dim))
-                    s = np.zeros((seq_len, input_dim), dtype=np.float32)
-                    s[:, :42] = base_curve[:, :1] + noise[:, :42]
-                    s[:, 42:84] = np.cos(t[:, None] + phase) * 0.15 + noise[:, 42:84]
-                    s[:, 84:] = np.sin(t[:, None] + phase * 0.5) * 0.2 + noise[:, 84:]
-                    X_list.append(s)
-                    y_list.append(c_id)
-
-            # B. Add actual user video samples with augmentation (slight jitter & scaling)
-            for lbl, sample_list in user_samples_by_label.items():
-                c_id = label_to_id[lbl]
-                for raw_s in sample_list:
-                    # Original sample
-                    X_list.append(raw_s)
-                    y_list.append(c_id)
-                    # Augmented versions (jitter, spatial scale)
+            rng = np.random.default_rng(42)
+            X_train, y_train, X_val, y_val = [], [], [], []
+            for label, group in samples.items():
+                clips = list(group.values())
+                order = rng.permutation(len(clips))
+                holdout = max(1, round(0.2 * len(clips)))
+                for index in order[:holdout]:
+                    X_val.append(clips[index])
+                    y_val.append(label_to_id[label])
+                for index in order[holdout:]:
+                    clip = clips[index]
+                    X_train.append(clip)
+                    y_train.append(label_to_id[label])
                     for _ in range(5):
-                        jitter = np.random.normal(0, 0.015, size=raw_s.shape).astype(np.float32)
-                        aug_sample = (raw_s * np.random.uniform(0.95, 1.05)) + jitter
-                        X_list.append(aug_sample)
-                        y_list.append(c_id)
-
-            X_all = np.array(X_list, dtype=np.float32)
-            y_all = np.array(y_list, dtype=np.int64)
-
-            # 3. Stratified Split (80% Train, 20% Val)
-            indices = np.arange(len(X_all))
-            np.random.shuffle(indices)
-            split_idx = int(0.8 * len(X_all))
-
-            train_indices = indices[:split_idx]
-            val_indices = indices[split_idx:]
-
-            X_train, y_train = X_all[train_indices], y_all[train_indices]
-            X_val, y_val = X_all[val_indices], y_all[val_indices]
-
+                        jitter = rng.normal(0, 0.015, size=clip.shape).astype(np.float32)
+                        X_train.append(clip * rng.uniform(0.95, 1.05) + jitter)
+                        y_train.append(label_to_id[label])
+            X_train, X_val = np.stack(X_train), np.stack(X_val)
+            y_train, y_val = np.array(y_train), np.array(y_val)
             split_summary = {
-                "total_samples": len(X_all),
-                "train_samples": len(X_train),
-                "val_samples": len(X_val),
-                "classes_count": num_classes,
-                "user_videos_used": len(rows),
+                "total_samples": len(X_train) + len(X_val), "train_samples": len(X_train),
+                "val_samples": len(X_val), "classes_count": num_classes,
+                "user_videos_used": sum(map(len, samples.values())),
             }
 
             self._update_job(
@@ -295,7 +227,7 @@ class AsynchronousTrainingEngine:
             optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=1e-4)
 
             epoch_history = []
-            best_val_acc = 0.0
+            val_acc = 0.0
 
             # 5. Training Loop
             for epoch in range(1, epochs + 1):
@@ -333,7 +265,6 @@ class AsynchronousTrainingEngine:
                         val_total += len(batch_y)
 
                 val_acc = round((val_correct / val_total) * 100, 2) if val_total > 0 else 0.0
-                best_val_acc = max(best_val_acc, val_acc)
 
                 epoch_history.append(
                     {
@@ -375,7 +306,7 @@ class AsynchronousTrainingEngine:
                         confusion[t, p] += 1
 
             # 7. Checkpointing & Model Registration
-            model_ver_id = f"isl-model-v{int(time.time())}"
+            model_ver_id = f"isl-model-{job_id}"
             model_filename = f"{model_ver_id}.pth"
             model_path = MODELS_DIR / model_filename
             torch.save(model.state_dict(), str(model_path))
@@ -389,7 +320,7 @@ class AsynchronousTrainingEngine:
                 "num_classes": num_classes,
                 "label_to_id": label_to_id,
                 "id_to_label": id_to_label,
-                "validation_accuracy": best_val_acc,
+                "validation_accuracy": val_acc,
                 "training_history": epoch_history,
                 "created_at": datetime.datetime.utcnow().isoformat(),
             }
@@ -399,14 +330,13 @@ class AsynchronousTrainingEngine:
             # Register in DB
             conn = get_db()
             cursor = conn.cursor()
-            cursor.execute("UPDATE registered_models SET is_active = 0")  # Set others inactive
             cursor.execute(
                 """
                 INSERT INTO registered_models (
                     id, version, architecture, weights_path, metadata_path,
                     num_classes, classes_json, validation_accuracy, test_accuracy,
                     confusion_matrix_json, is_active, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     model_ver_id,
@@ -416,32 +346,18 @@ class AsynchronousTrainingEngine:
                     str(meta_path),
                     num_classes,
                     json.dumps(id_to_label),
-                    best_val_acc,
-                    best_val_acc,
-                    json.dumps(confusion.tolist()[:10]),  # store sample for UI
+                    val_acc,
+                    None,
+                    json.dumps(confusion.tolist()),
                     datetime.datetime.utcnow().isoformat(),
                 ),
             )
             conn.commit()
             conn.close()
 
-            # 8. Hot-swap new weights into Live INCLUDESignEngine
-            try:
-                # Also save to default active path if accuracy meets baseline
-                active_weights = WEIGHTS_DIR / "include50_lstm.pth"
-                torch.save(model.state_dict(), str(active_weights))
-                include_sign_engine.model = model
-                include_sign_engine.model.eval()
-                self._update_job(
-                    job_id,
-                    log_line="Hot-swapped validated weights into live Bharat Sign AI inference engine!",
-                )
-            except Exception as e:
-                self._update_job(job_id, log_line=f"Warning hot-swapping live weights: {e}")
-
             # 9. Mark Job as Completed
             metrics_summary = {
-                "final_validation_acc": best_val_acc,
+                "final_validation_acc": val_acc,
                 "epochs_trained": epochs,
                 "history": epoch_history,
             }
@@ -452,7 +368,7 @@ class AsynchronousTrainingEngine:
                 current_step="Training completed and validated",
                 metrics=metrics_summary,
                 model_version_id=model_ver_id,
-                log_line=f"Success! Model {model_ver_id} approved with {best_val_acc}% validation accuracy.",
+                log_line=f"Success! Model {model_ver_id} saved for review with {val_acc}% validation accuracy.",
                 completed=True,
             )
 

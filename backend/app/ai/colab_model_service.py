@@ -12,16 +12,13 @@ from typing import List, Dict, Any, Optional
 
 MODEL_FILENAME = "bharat_sign_ai_model.pkl"
 POSSIBLE_PATHS = [
-    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model39.pkl",
-    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model37.pkl",
-    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model22.pkl",
-    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model36.pkl",
-    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model35.pkl",
-    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model34.pkl",
     os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), MODEL_FILENAME),
     os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data", "isl_models", "bharat_sign_ai_model22.pkl"),
     os.path.join(os.path.dirname(__file__), "include", "weights", MODEL_FILENAME),
     os.path.join(os.getcwd(), MODEL_FILENAME),
+    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model39.pkl",
+    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model37.pkl",
+    r"C:\Users\UJJWAL SINGH\Downloads\adjective 2 file\bharat_sign_ai_model22.pkl",
 ]
 
 class ColabModelService:
@@ -38,7 +35,7 @@ class ColabModelService:
                 try:
                     self.model = joblib.load(path)
                     self.model_path = path
-                    self.classes_ = list(getattr(self.model, "classes_", ["Adjective", "Hello", "ThankYou"]))
+                    self.classes_ = list(getattr(self.model, "classes_", []))
                     self.feature_names_in_ = list(getattr(self.model, "feature_names_in_", [
                         f"{coord}_{i}" for i in range(21) for coord in ["x", "y", "z"]
                     ]))
@@ -54,14 +51,14 @@ class ColabModelService:
 
     def get_info(self) -> Dict[str, Any]:
         return {
-            "name": "Google Colab Trained Model (RandomForest)",
+            "name": "ISL Landmark Classifier (RandomForest)",
             "model_source": "colab",
             "available": self.is_available(),
             "model_path": self.model_path,
             "classes": self.classes_,
             "feature_count": len(self.feature_names_in_),
             "classes_count": len(self.classes_),
-            "description": "Trained in Google Colab on 21 MediaPipe hand landmarks (63 spatial features) for Adjective, Hello, and ThankYou.",
+            "description": "Trained on 21 MediaPipe hand landmarks (63 spatial features) for the loaded ISL vocabulary.",
         }
 
     def predict_from_landmarks(self, landmarks: List[Any]) -> Dict[str, Any]:

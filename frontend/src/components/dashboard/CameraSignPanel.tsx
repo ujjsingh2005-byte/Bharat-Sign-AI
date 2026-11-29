@@ -28,7 +28,9 @@ export default function CameraSignPanel() {
   const streamRef = useRef<MediaStream | null>(null);
   const intervalRef = useRef<number | null>(null);
   const animFrameRef = useRef<number | null>(null);
-  const sendingFrameRef = useRef(false);
+  const requestRef = useRef<AbortController | null>(null);
+  const captureRef = useRef<() => void>(() => {});
+  const cameraGeneration = useRef(0);
   const isProcessingHandRef = useRef(false);
   const allHandsLandmarksRef = useRef<any[][]>([]);
   const mediaPipeHandsRef = useRef<any>(null);
@@ -50,9 +52,12 @@ export default function CameraSignPanel() {
   const [sentence, setSentence] = useState<string[]>([]);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [trackerError, setTrackerError] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [showVocabList, setShowVocabList] = useState(false);
   const [datasetStatus, setDatasetStatus] = useState<any>(null);
+  const [landmarkClasses, setLandmarkClasses] = useState<string[]>([]);
+  const landmarkTitle = landmarkClasses.length ? `ISL Landmark Model (${landmarkClasses.length} signs)` : "ISL Landmark Model";
   const [activeModelSource, setActiveModelSource] = useState<string>("colab");
   const [detectedLesson, setDetectedLesson] = useState<number | null>(null);
   const [detectedLessonTitle, setDetectedLessonTitle] = useState<string | null>(null);
@@ -74,6 +79,7 @@ export default function CameraSignPanel() {
       .get(`${API}/sign/models`)
       .then((res) => {
         if (res.data && res.data.success && res.data.active_model) {
+          setLandmarkClasses(res.data.landmark_classes || []);
           setActiveModelSource(res.data.active_model.model_source || "colab");
         }
       })
@@ -144,7 +150,7 @@ export default function CameraSignPanel() {
     { sign: "8", hi: "संख्या 8", lesson: 2, lessonTitle: "Numbers", category: "Numbers" },
     { sign: "9", hi: "संख्या 9", lesson: 2, lessonTitle: "Numbers", category: "Numbers" },
     // Lesson 3: Basic Words 1
-    { sign: "HELLO", hi: "हैलो", desc: "Single open hand wave greeting beside head (100% Conf)" },
+    { sign: "HELLO", hi: "हैलो", desc: "Single open hand wave greeting beside head" },
     { sign: "NAMASTE", hi: "नमस्ते", lesson: 3, lessonTitle: "Basic Words 1", category: "Greetings" },
     { sign: "THANK_YOU", hi: "धन्यवाद", lesson: 3, lessonTitle: "Basic Words 1", category: "Greetings" },
     { sign: "PLEASE", hi: "कृपया", lesson: 3, lessonTitle: "Basic Words 1", category: "Greetings" },
@@ -421,7 +427,8 @@ export default function CameraSignPanel() {
     if (mediaPipeHandsRef.current && video.readyState >= 2 && video.videoWidth > 0 && !isProcessingHandRef.current) {
       isProcessingHandRef.current = true;
       mediaPipeHandsRef.current.send({ image: video })
-        .catch(() => {})
+        .then(() => setTrackerError(""))
+        .catch(() => setTrackerError("Hand tracking failed on this frame. Retrying automatically."))
         .finally(() => {
           isProcessingHandRef.current = false;
         });
@@ -537,12 +544,12 @@ export default function CameraSignPanel() {
     const initHands = () => {
       if (cancelled) return;
       if (!(window as any).Hands) {
-        setTimeout(initHands, 100);
+        setTrackerError("Hand tracker script could not load. Reload the page to retry.");
         return;
       }
       try {
         handsInstance = new (window as any).Hands({
-          locateFile: (file: string) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`,
+          locateFile: (file: string) => `/mediapipe/${file}`,
         });
         handsInstance.setOptions({
           maxNumHands: 2,
@@ -577,8 +584,9 @@ export default function CameraSignPanel() {
         });
 
         mediaPipeHandsRef.current = handsInstance;
-        console.log("MediaPipe Hands loaded successfully from official CDN!");
+        console.log("MediaPipe Hands loaded from bundled assets!");
       } catch (e) {
+        setTrackerError("Hand tracker initialization failed. Reload the page to retry.");
         console.warn("MediaPipe Hands setup error:", e);
       }
     };
@@ -603,7 +611,11 @@ export default function CameraSignPanel() {
       window.clearInterval(intervalRef.current);
       intervalRef.current = null;
     }
-    sendingFrameRef.current = false;
+    requestRef.current?.abort();
+    requestRef.current = null;
+    allHandsLandmarksRef.current = [];
+    lastAddedSignRef.current = null;
+    signHoldCountRef.current = 0;
     liveLandmarksRef.current = null;
     setDetecting(false);
     setHandDetected(false);
@@ -611,6 +623,7 @@ export default function CameraSignPanel() {
   };
 
   const stopCamera = () => {
+    cameraGeneration.current += 1;
     stopDetection();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
@@ -631,7 +644,15 @@ export default function CameraSignPanel() {
   // -------------------------------------------------------------
   // Start Camera
   // -------------------------------------------------------------
+  useEffect(() => () => {
+    cameraGeneration.current += 1;
+    requestRef.current?.abort();
+    if (intervalRef.current !== null) window.clearInterval(intervalRef.current);
+    streamRef.current?.getTracks().forEach(track => track.stop());
+  }, []);
+
   const startCamera = async () => {
+    const generation = ++cameraGeneration.current;
     try {
       setErrorMessage("");
       setConfidence(0);
@@ -651,6 +672,10 @@ export default function CameraSignPanel() {
         audio: false,
       });
 
+      if (generation !== cameraGeneration.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       const video = videoRef.current;
       if (!video) throw new Error("Video element not found");
@@ -666,11 +691,14 @@ export default function CameraSignPanel() {
       });
 
       await video.play();
+      if (generation !== cameraGeneration.current) return;
       setCameraOn(true);
       setDetecting(true);
       setTranslatedText("Camera & 21-Landmark Vision Active. Detecting signs...");
       startDetectionLoop();
     } catch (err: any) {
+      if (generation !== cameraGeneration.current) return;
+      stopCamera();
       console.error("Camera access error:", err);
       setCameraOn(false);
       setTranslatedText("Camera unavailable");
@@ -702,7 +730,7 @@ export default function CameraSignPanel() {
     if (data && data.success && data.sign) {
       const sign = data.sign;
       const text = data.text || sign;
-      const conf = Math.round((data.confidence || 0.92) * 100);
+      const conf = Math.round((data.confidence ?? 0) * 100);
 
       setDetectedSign(sign);
       setTranslatedText(text);
@@ -719,16 +747,8 @@ export default function CameraSignPanel() {
       }
 
       if (signHoldCountRef.current === 2) {
-        setSentence((prev) => {
-          if (prev[prev.length - 1] !== text) {
-            const updated = [...prev, text];
-            if (autoVoiceOutput) {
-              playAudioOutput(text, data.audio);
-            }
-            return updated;
-          }
-          return prev;
-        });
+        setSentence(prev => [...prev, text]);
+        if (autoVoiceOutput) playAudioOutput(text, data.audio);
       }
     } else {
       setDetectedSign(null);
@@ -746,13 +766,15 @@ export default function CameraSignPanel() {
   // Capture Frame & Send to Recognition Engine
   // -------------------------------------------------------------
   const captureAndSendFrame = async () => {
-    if (sendingFrameRef.current) return;
+    if (requestRef.current) return;
 
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas || video.readyState < 2 || video.videoWidth === 0) return;
 
-    sendingFrameRef.current = true;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const config = { signal: controller.signal, timeout: 8000 };
 
     try {
       // 1. If MediaPipe landmarks are available, send high-precision landmarks
@@ -764,8 +786,8 @@ export default function CameraSignPanel() {
           target_language: targetLanguage,
           sign_language: signDialect,
           model_source: activeModelSource,
-        });
-        handleRecognitionData(res.data);
+        }, config);
+        if (!controller.signal.aborted) handleRecognitionData(res.data);
         return;
       }
 
@@ -790,30 +812,33 @@ export default function CameraSignPanel() {
       formData.append("image", new File([blob], "camera_frame.jpg", { type: "image/jpeg" }));
       formData.append("target_language", targetLanguage);
       formData.append("sign_language", signDialect);
+      formData.append("model_source", activeModelSource);
 
       const response = await axios.post(`${API}/sign/recognize`, formData, {
         headers: { "Content-Type": "multipart/form-data" },
-        timeout: 8000,
+        ...config,
       });
 
-      handleRecognitionData(response.data);
+      if (!controller.signal.aborted) handleRecognitionData(response.data);
     } catch (err) {
-      console.warn("Frame recognition notice:", err);
+      if (!controller.signal.aborted) handleRecognitionData({ message: "Recognition service unavailable. Retrying." });
     } finally {
-      sendingFrameRef.current = false;
+      if (requestRef.current === controller) requestRef.current = null;
     }
   };
 
   // -------------------------------------------------------------
   // Start Gesture Detection Loop
   // -------------------------------------------------------------
+  useEffect(() => { captureRef.current = captureAndSendFrame; });
+
   const startDetectionLoop = () => {
-    captureAndSendFrame();
+    captureRef.current();
     if (intervalRef.current !== null) {
       window.clearInterval(intervalRef.current);
     }
     intervalRef.current = window.setInterval(() => {
-      captureAndSendFrame();
+      captureRef.current();
     }, 500);
   };
 
@@ -821,23 +846,6 @@ export default function CameraSignPanel() {
     setDetecting(true);
     setTranslatedText("Scanning camera for sign language gestures...");
     startDetectionLoop();
-  };
-
-  const _oldStartDetection = () => {
-    if (!cameraOn) {
-      alert("Please start the camera first.");
-      return;
-    }
-    setDetecting(true);
-    setTranslatedText("Scanning camera for sign language gestures...");
-    captureAndSendFrame();
-
-    if (intervalRef.current !== null) {
-      window.clearInterval(intervalRef.current);
-    }
-    intervalRef.current = window.setInterval(() => {
-      captureAndSendFrame();
-    }, 700);
   };
 
   const copySentence = () => {
@@ -1010,7 +1018,7 @@ export default function CameraSignPanel() {
                 🎯 Bharat 80-Sign Trained Model (Custom ISL Studio)
               </option>
               <option value="colab" className="bg-slate-900 text-white font-semibold">
-                ⚡ ISL 17-Sign Model (Hello • Namaste • 15 Adjectives)
+                {landmarkTitle}
               </option>
               <option value="playlist" className="bg-slate-900 text-white font-semibold">
                 🎓 ISL 101 Playlist Model (123 Signs • 99.7% Acc)
@@ -1034,7 +1042,7 @@ export default function CameraSignPanel() {
             <BookOpen size={14} className="text-indigo-400" />
             <span>
               {activeModelSource === "colab"
-                ? "ISL 17-Sign Model (18 Signs)"
+                ? landmarkTitle
                 : activeModelSource === "playlist"
                 ? "Curriculum (123 Signs)"
                 : "INCLUDE (50 Signs)"}
@@ -1054,7 +1062,7 @@ export default function CameraSignPanel() {
               <Sparkles size={16} className="text-indigo-400" />
               <h4 className="text-sm font-bold text-white">
                 {activeModelSource === "colab"
-                  ? "17 Classes • ISL Real-Video Trained (92.0% Accuracy)"
+                  ? landmarkTitle
                   : activeModelSource === "playlist"
                   ? "Indian Sign Language 101 — YouTube Playlist Curriculum"
                   : "AI4Bharat INCLUDE-50 Supported Signs & Gestures"}
@@ -1064,7 +1072,7 @@ export default function CameraSignPanel() {
               <span className="text-xs text-emerald-300 font-semibold bg-emerald-950/80 px-2.5 py-1 rounded-full border border-emerald-500/30 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 {activeModelSource === "colab"
-                  ? "17 Classes • ISL Real-Video Trained (92.0% Accuracy)"
+                  ? landmarkTitle
                   : activeModelSource === "playlist"
                   ? "123 Classes • 13 Lessons • 99.73% Accuracy (Bi-LSTM / 1D-CNN)"
                   : "50 Classes • Official AI4Bharat Pretrained Weights"}
@@ -1077,18 +1085,18 @@ export default function CameraSignPanel() {
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/20 text-xs">
                 <div className="flex items-center gap-2">
                   <span className="text-emerald-300 font-bold">
-                    Master ISL 30-Sign Recognition Model (RandomForest):
+                    Google Colab Trained Model (RandomForest):
                   </span>
                   <span className="text-slate-300">
-                    Trained across Greetings (Hello, Namaste, Thank You, Sorry, Please), Needs (Eat, Drink, Water), Responses (Yes, No, Why, Love), and all 21 ISL Adjectives
+                    Vocabulary reported by the loaded model.
                   </span>
                 </div>
                 <span className="text-[11px] text-emerald-300 font-mono">
-                  30 Trained Master Signs (99.9% Acc)
+                  {landmarkTitle}
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {COLAB_10_VOCAB.map((item, idx) => (
+                {landmarkClasses.map(sign => COLAB_10_VOCAB.find(item => item.sign === sign) || {sign, hi: "", desc: ""}).map((item, idx) => (
                   <div
                     key={idx}
                     className="p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/50 transition flex flex-col justify-between shadow"
@@ -1279,9 +1287,9 @@ export default function CameraSignPanel() {
       </div>
 
       {/* Error Message Banner */}
-      {errorMessage && (
+      {(errorMessage || trackerError) && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs font-semibold text-red-300">
-          ⚠️ {errorMessage}
+          ⚠️ {errorMessage || trackerError}
         </div>
       )}
 

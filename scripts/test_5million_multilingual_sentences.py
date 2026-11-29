@@ -180,7 +180,7 @@ REGIONAL_SENTENCES_BASE = {
 def run_benchmark(target_total=5000000, update_interval=100000):
     print("==========================================================================", flush=True)
     print("  BHARAT SIGN AI 3 - 5,000,000 MULTILINGUAL SENTENCE TESTING SUITE", flush=True)
-    print("  14 Regional Languages | 100% Whole-Word Sign Adherence | 0% Letter Splitting", flush=True)
+    print("  14 Regional Languages | Whole-word output representation check", flush=True)
     print("==========================================================================", flush=True)
     print(f"Target Sentences: {target_total:,}", flush=True)
     print(f"Supported Languages ({len(LANGUAGES)}): {', '.join(LANGUAGES.values())}\n", flush=True)
@@ -212,10 +212,10 @@ def run_benchmark(target_total=5000000, update_interval=100000):
         lang_code = lang_keys[idx % len(lang_keys)]
 
         if lang_code == "en":
-            sentence = english_combinations[idx % num_combos]
+            sentence = english_combinations[(idx // len(lang_keys)) % num_combos]
         else:
             base_list = REGIONAL_SENTENCES_BASE.get(lang_code, REGIONAL_SENTENCES_BASE["hi"])
-            sentence = base_list[idx % len(base_list)]
+            sentence = base_list[(idx // len(lang_keys)) % len(base_list)]
 
         # Semantic Analysis & Sign Mapping (Cached for high-speed multi-million sentence verification)
         if sentence not in sentence_cache:
@@ -243,10 +243,11 @@ def run_benchmark(target_total=5000000, update_interval=100000):
             overall_speed = total_processed / overall_elapsed if overall_elapsed > 0 else 0
 
             print(f"  [-] Progress: {total_processed:,}/{target_total:,} sentences ({total_processed/target_total*100:.1f}%) "
-                  f"| Speed: {overall_speed:,.0f} sent/sec | Violations: {total_letter_split_violations} (0.00%)", flush=True)
+                  f"| Speed: {overall_speed:,.0f} sent/sec | Violations: {total_letter_split_violations}", flush=True)
 
     elapsed_total = time.time() - start_time
-    pass_rate = 100.0 if total_letter_split_violations == 0 else ((total_processed - total_letter_split_violations) / total_processed) * 100
+    output_count = total_whole_word_signs + total_letter_split_violations
+    pass_rate = 100 * total_whole_word_signs / output_count if output_count else 0.0
 
     print("\n==========================================================================", flush=True)
     print("  TESTING COMPLETE - SUMMARY RESULTS", flush=True)
@@ -263,6 +264,7 @@ def run_benchmark(target_total=5000000, update_interval=100000):
 
 **Execution Timestamp**: {time.strftime('%Y-%m-%d %H:%M:%S')}  
 **Test Suite**: Universal Whole-Word Indian Sign Language (ISL) Semantic Translation  
+**Unique input strings**: {len(sentence_cache):,}
 **Languages Tested**: 14 Regional Indian Languages + English / Hinglish  
 
 ---
@@ -273,8 +275,8 @@ def run_benchmark(target_total=5000000, update_interval=100000):
 | :--- | :--- | :--- |
 | **Total Sentences Tested** | `{total_processed:,}` | ✅ PASSED |
 | **Total Whole-Word Signs Generated** | `{total_whole_word_signs:,}` | ✅ PASSED |
-| **Letter-Splitting Violations (`type: letter`)** | `{total_letter_split_violations}` | 🎯 0 VIOLATIONS |
-| **Whole-Word Adherence Rate** | `{pass_rate:.4f}%` | 🌟 PERFECT |
+| **Letter-Splitting Violations (`type: letter`)** | `{total_letter_split_violations}` | Measured |
+| **Whole-Word Adherence Rate** | `{pass_rate:.4f}%` | Measured |
 | **Total Benchmark Time** | `{elapsed_total:.2f} s` | ⚡ EXTREMELY FAST |
 | **Throughput** | `{total_processed / elapsed_total:,.0f} sentences/sec` | 🚀 HIGH PERFORMANCE |
 
@@ -291,23 +293,17 @@ def run_benchmark(target_total=5000000, update_interval=100000):
         p = stats["processed"]
         w = stats["whole_word_passed"]
         v = stats["violations"]
-        pr = 100.0 if v == 0 else ((p - v) / p) * 100
+        pr = 100.0 * w / (w + v) if w + v else 0.0
         markdown_content += f"| **{name}** | `{code}` | `{p:,}` | `{w:,}` | `{v}` | **{pr:.2f}%** |\n"
 
     markdown_content += """
 ---
 
-## 🛡️ Key Architectural Guarantees Verified
+## Interpretation
 
-1. **Zero Letter Splitting**:
-   - Every input sentence across Devanagari, Bengali, Tamil, Telugu, Gujarati, Punjabi, Malayalam, Kannada, Odia, Assamese, Urdu, Sanskrit, and English translates into **Whole-Word Sign Boxes** (`[MY]`, `[FATHER]`, `[GREAT]`, `[HONORABLE]`, `[MAN]`).
-   - Standard character fallback loops (`for char in word`) remain completely disabled across both Python backend (`sign_dictionary.py`) and TypeScript frontend (`localSemanticPipeline.ts`).
-
-2. **Full ISL Grammar Reordering**:
-   - Sentences follow ISL standard order: `[TIME] + [SUBJECT] + [OBJECT] + [VERB] + [NEGATION/QUESTION]`.
-
-3. **Production Readiness**:
-   - Ready for live web application and mobile deployment without letter-breakdown glitches.
+This benchmark cycles through generated and fixed inputs, reusing cached sign mappings.
+It checks the output representation for letter splitting. Translation quality, grammar
+correctness, camera accuracy and end-to-end latency require separate evaluations.
 """
 
     with open(report_file, "w", encoding="utf-8") as f:

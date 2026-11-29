@@ -101,14 +101,13 @@ class INCLUDESignEngine:
             return {
                 "model_source": "colab",
                 "model_type": "RANDOMFOREST",
-                "model_title": "Google Colab Trained Model (Adjective • Hello • ThankYou)",
+                "model_title": "ISL Landmark Classifier",
                 "playlist_id": None,
-                "curriculum": "3 Sign Classes (Hello, Adjective, ThankYou)",
+                "curriculum": ", ".join(info.get("classes", [])),
                 "num_classes": len(info.get("classes", [])),
                 "weights_available": info.get("available", False),
                 "weights_file": "bharat_sign_ai_model.pkl",
-                "weights_size_mb": 4.69,
-                "accuracy": "99.8%",
+                "accuracy": None,
             }
         is_playlist = self.model_source == "playlist"
         n_classes = len(PLAYLIST_101_CLASSES) if is_playlist else len(INCLUDE_50_LABEL_TO_ID)

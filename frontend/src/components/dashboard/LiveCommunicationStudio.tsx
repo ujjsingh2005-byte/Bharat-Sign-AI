@@ -57,10 +57,15 @@ export default function LiveCommunicationStudio() {
   // Deaf Side State (Camera)
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const cameraGeneration = useRef(0);
+  const [cameraNotice, setCameraNotice] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
   const [visionDetecting, setVisionDetecting] = useState(false);
-  const [lastDetectedSign, setLastDetectedSign] = useState<string | null>(null);
+  const lastDetectedSign = useRef<string | null>(null);
+  const visionSession = useRef<AbortController | null>(null);
   const [deafTargetLang, setDeafTargetLang] = useState("hi");
+  const languageRef = useRef(deafTargetLang);
+  useEffect(() => { languageRef.current = deafTargetLang; }, [deafTargetLang]);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -198,26 +203,43 @@ export default function LiveCommunicationStudio() {
   // Deaf Person Camera Controls & Frame Recognition
   // -------------------------------------------------------------
   const startCamera = async () => {
+    const generation = ++cameraGeneration.current;
+    setCameraNotice("");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: 480, height: 360, facingMode: "user" },
       });
+      if (generation !== cameraGeneration.current || !videoRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
-        setCameraActive(true);
+        if (generation === cameraGeneration.current) setCameraActive(true);
       }
     } catch (e) {
-      console.error("Deaf camera start error:", e);
+      if (generation !== cameraGeneration.current) return;
+      stopCamera();
+      setCameraNotice("Camera could not start. Check camera permissions and device availability.");
     }
   };
 
-  const stopCamera = () => {
+  const stopVision = () => {
+    visionSession.current?.abort();
+    visionSession.current = null;
+    lastDetectedSign.current = null;
     if (intervalRef.current) {
       window.clearInterval(intervalRef.current);
       intervalRef.current = null;
     }
+    setVisionDetecting(false);
+  };
+
+  const stopCamera = () => {
+    cameraGeneration.current += 1;
+    stopVision();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
     }
@@ -226,10 +248,9 @@ export default function LiveCommunicationStudio() {
       videoRef.current.srcObject = null;
     }
     setCameraActive(false);
-    setVisionDetecting(false);
   };
 
-  const sendSignFrame = async () => {
+  const sendSignFrame = async (signal: AbortSignal) => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas || video.readyState < 2) return;
@@ -241,57 +262,68 @@ export default function LiveCommunicationStudio() {
     canvas.height = 300;
     ctx.drawImage(video, 0, 0, 400, 300);
 
-    canvas.toBlob(async (blob) => {
-      if (!blob) return;
-      const fd = new FormData();
-      fd.append("image", new File([blob], "deaf_frame.jpg", { type: "image/jpeg" }));
-      fd.append("target_language", deafTargetLang);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg"));
+    if (!blob || signal.aborted) return;
+    const fd = new FormData();
+    fd.append("image", new File([blob], "deaf_frame.jpg", { type: "image/jpeg" }));
+    const language = languageRef.current;
+    fd.append("target_language", language);
 
-      try {
-        const res = await axios.post(`${API}/sign/recognize`, fd);
-        const data = res.data;
-        if (data.success && data.sign) {
-          const sign = data.sign;
-          const translated = data.text || sign;
+    try {
+      const res = await axios.post(`${API}/sign/recognize`, fd, { signal, timeout: 8000 });
+      if (signal.aborted) return;
+      const data = res.data;
+      setCameraNotice(data.success ? "" : data.message || "Waiting for a sign.");
+      if (!data.success && /^No hand detected/i.test(data.message || "")) lastDetectedSign.current = null;
+      if (data.success && data.sign) {
+        const sign = data.sign;
+        const translated = data.text || sign;
 
-          if (sign !== lastDetectedSign) {
-            setLastDetectedSign(sign);
+        if (sign !== lastDetectedSign.current) {
+          lastDetectedSign.current = sign;
 
-            // Add to conversation thread
-            const newMsg: Message = {
-              id: Date.now().toString(),
-              sender: "deaf",
-              originalText: sign,
-              language: "ISL",
-              translatedText: translated,
-              timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            };
-            setMessages((prev) => [...prev, newMsg]);
+          // Add to conversation thread
+          const newMsg: Message = {
+            id: Date.now().toString(),
+            sender: "deaf",
+            originalText: sign,
+            language: "ISL",
+            translatedText: translated,
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          };
+          setMessages((prev) => [...prev, newMsg]);
 
-            // Speak out in hearing person's regional language
-            speakVoice(translated, deafTargetLang);
-          }
+          // Speak out in hearing person's regional language
+          speakVoice(translated, language);
         }
-      } catch (e) {
-        console.warn("Sign frame error:", e);
       }
-    }, "image/jpeg");
+    } catch (e) {
+      if (!signal.aborted) setCameraNotice("Recognition service unavailable. Retrying.");
+    }
   };
 
   const toggleVisionDetection = () => {
     if (visionDetecting) {
-      if (intervalRef.current) {
-        window.clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-      setVisionDetecting(false);
+      stopVision();
     } else {
       if (!cameraActive) {
         startCamera();
       }
       setVisionDetecting(true);
-      sendSignFrame();
-      intervalRef.current = window.setInterval(sendSignFrame, 1200);
+      const session = new AbortController();
+      visionSession.current = session;
+      let busy = false;
+      const tick = async () => {
+        if (busy || session.signal.aborted) return;
+        busy = true;
+        try {
+          await sendSignFrame(session.signal);
+        } finally {
+          busy = false;
+        }
+      };
+      tick();
+      intervalRef.current = window.setInterval(tick, 1200);
     }
   };
 
@@ -558,6 +590,7 @@ export default function LiveCommunicationStudio() {
               )}
             </div>
 
+            {cameraNotice && <p role="status" className="text-sm text-amber-300">{cameraNotice}</p>}
             <canvas ref={canvasRef} className="hidden" />
 
             {/* Camera Actions & Preset Gesture Buttons */}

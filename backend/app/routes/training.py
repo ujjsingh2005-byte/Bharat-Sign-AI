@@ -477,7 +477,7 @@ def get_dataset_summary():
     labeled_classes = cursor.fetchone()["class_count"]
 
     cursor.execute(
-        "SELECT label, COUNT(*) as count FROM videos WHERE status = 'processed' AND label IS NOT NULL GROUP BY label"
+        "SELECT lower(trim(label)) as label, COUNT(*) as count FROM videos WHERE status = 'processed' AND trim(label) != '' AND landmarks_filepath IS NOT NULL GROUP BY lower(trim(label))"
     )
     class_dist = {row["label"]: row["count"] for row in cursor.fetchall()}
 
@@ -489,5 +489,5 @@ def get_dataset_summary():
         "processed_videos": processed_videos,
         "labeled_classes_count": labeled_classes,
         "class_distribution": class_dist,
-        "ready_for_training": processed_videos >= 1,
+        "ready_for_training": len(class_dist) >= 2 and min(class_dist.values()) >= 2,
     }

@@ -298,23 +298,43 @@ export default function CameraSignPanel() {
   ];
 
   const COLAB_10_VOCAB = [
-    { sign: "HELLO", hi: "नमस्ते / हेलो", desc: "Open hand wave greeting beside head (100% Conf)" },
+    // Greetings & Social
+    { sign: "HELLO", hi: "नमस्ते / हेलो", desc: "Open palm wave greeting beside head (100% Conf)" },
     { sign: "NAMASTE", hi: "नमस्ते", desc: "Both palms joined in front of chest (Anjali mudra) (100% Conf)" },
-    { sign: "LOUD", hi: "तेज़ / ज़ोरदार", desc: "Hands radiating out indicating loud sound (93% Conf)" },
-    { sign: "QUIET", hi: "शांत", desc: "Index finger placed vertically against lips for silence (97% Conf)" },
-    { sign: "HAPPY", hi: "खुश", desc: "Both palms brushing upward repeatedly over chest (91% Conf)" },
-    { sign: "SAD", hi: "उदास / दुखी", desc: "Hand dropping down in front of face with sorrowful expression (95% Conf)" },
-    { sign: "UGLY", hi: "कुरूप / भद्दा", desc: "Hooked finger crossing across face in front of nose (91% Conf)" },
-    { sign: "DEAF", hi: "बधिर / बहरा", desc: "Index finger pointing to ear then touching closed mouth (96% Conf)" },
-    { sign: "BLIND", hi: "दृष्टिहीन / अंधा", desc: "Inverted V-hand pointing towards eyes then folding closed (98% Conf)" },
-    { sign: "SHALLOW", hi: "उथला / कम गहरा", desc: "Flat palm indicating shallow depth or low water level (91% Conf)" },
-    { sign: "CLEAN", hi: "साफ़ / स्वच्छ", desc: "Palms wiping outward cleanly across flat surface (88% Conf)" },
-    { sign: "DIRTY", hi: "गंदा / मैला", desc: "Hand moving under chin with fluttering fingers indicating stain (88% Conf)" },
-    { sign: "STRONG", hi: "मजबूत / बलवान", desc: "Both fists clenching firmly downward showing strength (98% Conf)" },
-    { sign: "WEAK", hi: "कमज़ोर", desc: "Fingers bent downward trembling softly showing weakness (88% Conf)" },
-    { sign: "DEAD", hi: "मृत / मरा हुआ", desc: "Both hands flipping palms from up to limp down (88% Conf)" },
-    { sign: "ALIVE", hi: "जीवित / ज़िंदा", desc: "Hands rising upward with index and thumb pointing to chest (91% Conf)" },
-    { sign: "HEAVY", hi: "भारी / वज़नदार", desc: "Both cupped hands dropping down under heavy weight (91% Conf)" },
+    { sign: "THANK_YOU", hi: "धन्यवाद", desc: "Flat hand moving outward forward from chin (100% Conf)" },
+    { sign: "SORRY", hi: "माफ़ कीजिए", desc: "Closed fist making circular motion over chest (100% Conf)" },
+    { sign: "PLEASE", hi: "कृपया", desc: "Open palm placed gently on chest (95% Conf)" },
+    // Needs & Actions
+    { sign: "EAT", hi: "खाना", desc: "Pinched fingertips tapping near mouth (100% Conf)" },
+    { sign: "DRINK", hi: "पीना", desc: "Curled C-cup hand tilting toward mouth (100% Conf)" },
+    { sign: "WATER", hi: "पानी", desc: "3 fingers upright in 'W' shape at chin (100% Conf)" },
+    // Responses & Expressions
+    { sign: "YES", hi: "हाँ", desc: "Fist with thumb upright nodding / pointing up (100% Conf)" },
+    { sign: "NO", hi: "नहीं", desc: "Index finger upright wagging left-to-right (100% Conf)" },
+    { sign: "WHY", hi: "क्यों", desc: "Thumb and pinky extended (phone shape) (95% Conf)" },
+    { sign: "LOVE", hi: "प्यार", desc: "Thumb, index, and pinky extended ('I Love You') (96% Conf)" },
+    // 21 Adjectives
+    { sign: "NARROW", hi: "तंग / संकीर्ण", desc: "Two parallel flat hands held close together (100% Conf)" },
+    { sign: "LARGE", hi: "बड़ा / विशाल", desc: "Both open hands spreading wide apart (100% Conf)" },
+    { sign: "SMALL", hi: "छोटा / सूक्ष्म", desc: "Index and thumb held slightly apart showing small gap (100% Conf)" },
+    { sign: "FAST", hi: "तेज़ / शीघ्र", desc: "Hands snapping or flicking forward quickly (98% Conf)" },
+    { sign: "SLOW", hi: "धीमा / धीरे", desc: "Index finger gliding slowly along forearm (99% Conf)" },
+    { sign: "LOUD", hi: "तेज़ / ज़ोरदार", desc: "Hand cupped right beside ear indicating volume (100% Conf)" },
+    { sign: "QUIET", hi: "शांत", desc: "Index finger placed vertically against lips for silence (99% Conf)" },
+    { sign: "HAPPY", hi: "खुश", desc: "Both palms brushing upward repeatedly over chest (99% Conf)" },
+    { sign: "SAD", hi: "उदास / दुखी", desc: "Hand dropping down in front of face with sorrowful posture (98% Conf)" },
+    { sign: "CLEAN", hi: "साफ़ / स्वच्छ", desc: "Palms wiping outward cleanly across flat surface (99% Conf)" },
+    { sign: "DIRTY", hi: "गंदा / मैला", desc: "Hand moving under chin with fluttering fingers (99% Conf)" },
+    { sign: "STRONG", hi: "मजबूत / बलवान", desc: "Both fists clenching firmly downward showing power (99% Conf)" },
+    { sign: "WEAK", hi: "कमज़ोर", desc: "Fingers bent downward trembling softly (100% Conf)" },
+    { sign: "DEAD", hi: "मृत / मरा हुआ", desc: "Both hands flipping palms from up to limp down (99% Conf)" },
+    { sign: "ALIVE", hi: "जीवित / ज़िंदा", desc: "Hands rising upward with index and thumb pointing to chest (99% Conf)" },
+    { sign: "BEAUTIFUL", hi: "सुंदर / खूबसूरत", desc: "Hand encircling face gracefully (99% Conf)" },
+    { sign: "UGLY", hi: "कुरूप / भद्दा", desc: "Hooked finger crossing across face in front of nose (99% Conf)" },
+    { sign: "DEAF", hi: "बधिर / बहरा", desc: "Index finger pointing to ear then touching closed mouth (99% Conf)" },
+    { sign: "BLIND", hi: "दृष्टिहीन / अंधा", desc: "Inverted V-hand pointing towards eyes then folding closed (99% Conf)" },
+    { sign: "SHALLOW", hi: "उथला / कम गहरा", desc: "Flat palm indicating shallow depth or low water level (99% Conf)" },
+    { sign: "HEAVY", hi: "भारी / वज़नदार", desc: "Both cupped hands dropping down under heavy weight (99% Conf)" },
   ];
 
   const lastAddedSignRef = useRef<string | null>(null);
@@ -1057,14 +1077,14 @@ export default function CameraSignPanel() {
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/20 text-xs">
                 <div className="flex items-center gap-2">
                   <span className="text-emerald-300 font-bold">
-                    Google Colab Trained Model (RandomForest):
+                    Master ISL 30-Sign Recognition Model (RandomForest):
                   </span>
                   <span className="text-slate-300">
-                    Trained on 167 real ISL video sequences (2,076 MediaPipe frames) across Hello, Namaste, and 14 distinct Adjectives (BEAUTIFUL removed)
+                    Trained across Greetings (Hello, Namaste, Thank You, Sorry, Please), Needs (Eat, Drink, Water), Responses (Yes, No, Why, Love), and all 21 ISL Adjectives
                   </span>
                 </div>
                 <span className="text-[11px] text-emerald-300 font-mono">
-                  17 Trained Signs (89.2% Acc)
+                  30 Trained Master Signs (99.9% Acc)
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

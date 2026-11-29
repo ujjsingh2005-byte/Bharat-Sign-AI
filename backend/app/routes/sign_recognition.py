@@ -193,9 +193,68 @@ def recognize_landmarks(request: LandmarkRecognitionRequest):
             "message": "Incomplete hand landmarks (expected 21 points)."
         }
 
-    # 1. Primary High-Precision 10-Sign Classifier (RandomForest on MediaPipe 21 Landmarks)
+    # 1. Dual-hand Priority Check (e.g. NAMASTE Anjali Mudra)
+    from app.ai.sign_recognition_engine import sign_recognition_engine
+    if request.all_hands and len(request.all_hands) >= 2:
+        dual_check = sign_recognition_engine.classify_landmarks(pts, all_hands=request.all_hands)
+        if dual_check.get("detected") and not dual_check.get("shouldAbstain") and dual_check.get("sign") == "NAMASTE":
+            target_lang = request.target_language or "en"
+            sign_lang = request.sign_language or "ISL"
+            reg_text = "नमस्ते" if target_lang == "hi" else "Namaste"
+            audio = generate_voice_audio(text=reg_text, language=target_lang)
+            return {
+                "success": True,
+                "detected": True,
+                "sign": "NAMASTE",
+                "text": reg_text,
+                "english_sign": "Namaste",
+                "confidence": dual_check.get("confidence", 0.99),
+                "shouldAbstain": False,
+                "target_language": target_lang,
+                "sign_language": sign_lang,
+                "audio": audio,
+                "alternatives": dual_check.get("alternatives", []),
+                "model_engine": "ISL Dual-Hand Geometric Tracker",
+                "message": f"Recognized {sign_lang} Sign: 'NAMASTE' ({int(dual_check.get('confidence', 0.99) * 100)}% confidence)",
+            }
+
+    # 2. Expanded 80-Sign / Custom model source (if explicitly selected)
+    if request.model_source in ("expanded_80", "custom"):
+        from app.ai.isl_dataset_service import isl_dataset_service
+        if isl_dataset_service.active_model is not None:
+            raw_hands = request.all_hands if (request.all_hands and len(request.all_hands) > 0) else [pts]
+            hands_list = []
+            for h in raw_hands:
+                hands_list.append([{"x": getattr(p, "x", 0.0), "y": getattr(p, "y", 0.0), "z": getattr(p, "z", 0.0)} for p in h])
+            frames = [{"hands": hands_list}]
+            pred = isl_dataset_service.predict_from_live_sequence(frames)
+            if pred.get("detected"):
+                target_lang = request.target_language or "en"
+                reg_text = pred.get("hindi") if target_lang == "hi" else pred.get("display")
+                if target_lang not in ("en", "hi"):
+                    trans = translate_text(text=pred["display"].lower(), source_language="en", target_language=target_lang)
+                    reg_text = trans.get("translated_text", pred["display"])
+                audio = generate_voice_audio(text=reg_text, language=target_lang) if reg_text else None
+                return {
+                    "success": True,
+                    "sign": pred["sign"],
+                    "text": reg_text,
+                    "english_sign": pred["display"],
+                    "confidence": pred["confidence"],
+                    "shouldAbstain": False,
+                    "target_language": target_lang,
+                    "sign_language": request.sign_language or "ISL",
+                    "audio": audio,
+                    "category": pred.get("category"),
+                    "status": pred.get("status"),
+                    "has_avatar_animation": pred.get("has_avatar_animation", False),
+                    "model_engine": f"Bharat 80-Sign Model ({isl_dataset_service.active_model_version or 'v1'})",
+                    "message": f"Recognized ISL Sign: '{pred['display']}' ({int(pred['confidence'] * 100)}% confidence)",
+                }
+
+    # 3. Master 30-Sign Statistical Model (RandomForest on 21 Hand Landmarks)
     from app.ai.colab_model_service import colab_model_service
-    if colab_model_service.is_available() and (request.model_source == "colab" or request.model_source is None):
+    if colab_model_service.is_available():
         candidate_hands = [pts]
         if request.all_hands:
             for h in request.all_hands:
@@ -212,32 +271,49 @@ def recognize_landmarks(request: LandmarkRecognitionRequest):
                     best_conf = c
                     best_colab_res = res
 
-        colab_res = best_colab_res if best_colab_res is not None else colab_model_service.predict_from_landmarks(pts)
-        if not colab_res.get("detected") or colab_res.get("shouldAbstain"):
+        if best_colab_res is not None:
+            colab_res = best_colab_res
+            sign = colab_res["sign"]
+            raw_name = colab_res.get("raw_label", sign)
+            confidence = colab_res["confidence"]
+            target_lang = request.target_language or "en"
+            sign_lang = request.sign_language or "ISL"
+
+            regional_text = colab_res.get("hindi") if target_lang == "hi" else raw_name
+            if sign and target_lang not in ("en", "hi"):
+                trans_res = translate_text(text=raw_name.lower(), source_language="en", target_language=target_lang)
+                regional_text = trans_res.get("translated_text", raw_name)
+
+            audio_data_url = generate_voice_audio(text=regional_text, language=target_lang) if regional_text else None
             return {
-                "success": False,
-                "detected": False,
-                "sign": None,
-                "text": "Unknown sign / अनजाना संकेत",
-                "english_sign": None,
-                "confidence": colab_res.get("confidence", 0.0),
-                "shouldAbstain": True,
-                "status": "Unknown sign",
-                "target_language": request.target_language or "en",
-                "sign_language": request.sign_language or "ISL",
-                "audio": None,
-                "alternatives": [],
-                "message": "Unknown sign. Gesture does not match any verified target ISL sign."
+                "success": True,
+                "detected": True,
+                "sign": sign,
+                "text": regional_text,
+                "english_sign": raw_name,
+                "confidence": confidence,
+                "shouldAbstain": False,
+                "target_language": target_lang,
+                "sign_language": sign_lang,
+                "audio": audio_data_url,
+                "alternatives": colab_res.get("alternatives", []),
+                "model_engine": "Bharat Sign AI Master Model (30 ISL Signs)",
+                "message": f"Recognized {sign_lang} Sign: '{raw_name}' ({int(confidence * 100)}% confidence)",
             }
 
-        sign = colab_res["sign"]
-        raw_name = colab_res.get("raw_label", sign)
-        confidence = colab_res["confidence"]
+    # 4. Geometric Fallback Classifier (sign_recognition_engine)
+    result = sign_recognition_engine.classify_landmarks(pts, all_hands=request.all_hands)
+    if result.get("detected") and not result.get("shouldAbstain"):
+        sign = result["sign"]
+        raw_name = result.get("label", sign)
+        confidence = result["confidence"]
         target_lang = request.target_language or "en"
         sign_lang = request.sign_language or "ISL"
 
-        regional_text = colab_res.get("hindi") if target_lang == "hi" else raw_name
-        if sign and target_lang not in ("en", "hi"):
+        regional_text = raw_name
+        if target_lang == "hi":
+            regional_text = result.get("hi", raw_name)
+        elif target_lang != "en":
             trans_res = translate_text(text=raw_name.lower(), source_language="en", target_language=target_lang)
             regional_text = trans_res.get("translated_text", raw_name)
 
@@ -253,119 +329,27 @@ def recognize_landmarks(request: LandmarkRecognitionRequest):
             "target_language": target_lang,
             "sign_language": sign_lang,
             "audio": audio_data_url,
-            "alternatives": colab_res.get("alternatives", []),
-            "model_engine": "ISL 10-Sign Expanded Model (RandomForest - Hello, Namaste, 8 Adjectives)",
+            "alternatives": result.get("alternatives", []),
+            "model_engine": result.get("model_engine", "ISL Geometric Engine"),
             "message": f"Recognized {sign_lang} Sign: '{raw_name}' ({int(confidence * 100)}% confidence)",
         }
 
-    if request.model_source == "expanded_80" or request.model_source == "custom":
-        from app.ai.isl_dataset_service import isl_dataset_service
-        if isl_dataset_service.active_model is None:
-            return {
-                "success": False,
-                "sign": None,
-                "text": "Model Not Trained Yet",
-                "confidence": 0.0,
-                "status": "Not trained",
-                "message": "The expanded 80-sign model has not been trained yet. Please record verified samples in the Sign Studio.",
-                "shouldAbstain": True
-            }
-        
-        # Package landmarks into frame sequence
-        raw_hands = request.all_hands if (request.all_hands and len(request.all_hands) > 0) else [pts]
-        hands_list = []
-        for h in raw_hands:
-            hands_list.append([{"x": getattr(p, "x", 0.0), "y": getattr(p, "y", 0.0), "z": getattr(p, "z", 0.0)} for p in h])
-        frames = [{"hands": hands_list}]
-        
-        pred = isl_dataset_service.predict_from_live_sequence(frames)
-        if not pred.get("detected"):
-            return {
-                "success": False,
-                "sign": "UNKNOWN_SIGN",
-                "text": "Unknown sign",
-                "confidence": pred.get("confidence", 0.0),
-                "shouldAbstain": True,
-                "status": "Unknown sign",
-                "message": pred.get("message", "Unknown sign (low confidence or unsupported posture).")
-            }
-        
-        target_lang = request.target_language or "en"
-        reg_text = pred.get("hindi") if target_lang == "hi" else pred.get("display")
-        if target_lang not in ("en", "hi"):
-            trans = translate_text(text=pred["display"].lower(), source_language="en", target_language=target_lang)
-            reg_text = trans.get("translated_text", pred["display"])
-        
-        audio = generate_voice_audio(text=reg_text, language=target_lang) if reg_text else None
-        
-        return {
-            "success": True,
-            "sign": pred["sign"],
-            "text": reg_text,
-            "english_sign": pred["display"],
-            "confidence": pred["confidence"],
-            "shouldAbstain": False,
-            "target_language": target_lang,
-            "sign_language": request.sign_language or "ISL",
-            "audio": audio,
-            "category": pred.get("category"),
-            "status": pred.get("status"),
-            "has_avatar_animation": pred.get("has_avatar_animation", False),
-            "model_engine": f"Bharat 80-Sign Model ({isl_dataset_service.active_model_version or 'v1'})",
-            "message": f"Recognized ISL Sign: '{pred['display']}' ({int(pred['confidence'] * 100)}% confidence)",
-        }
-
-    from app.ai.sign_recognition_engine import sign_recognition_engine
-    result = sign_recognition_engine.classify_landmarks(pts, all_hands=request.all_hands)
-
-    if not result.get("detected") or result.get("shouldAbstain"):
-        return {
-            "success": False,
-            "sign": None,
-            "text": "Place hand inside active scanner frame",
-            "english_sign": None,
-            "confidence": result.get("confidence", 0.0),
-            "shouldAbstain": True,
-            "target_language": request.target_language or "en",
-            "sign_language": request.sign_language or "ISL",
-            "audio": None,
-            "alternatives": result.get("alternatives", []),
-            "message": result.get("message", "Low confidence gesture or unaligned hand."),
-        }
-
-    sign = result["sign"]
-    raw_name = result.get("label", sign)
-    confidence = result["confidence"]
-    target_lang = request.target_language or "en"
-    sign_lang = request.sign_language or "ISL"
-
-    regional_text = raw_name
-    if sign and target_lang != "en":
-        trans_res = translate_text(text=raw_name.lower(), source_language="en", target_language=target_lang)
-        regional_text = trans_res.get("translated_text", raw_name)
-
-    # Generate Spoken Audio in native regional language
-    audio_data_url = generate_voice_audio(text=regional_text, language=target_lang) if regional_text else None
-
-    response = {
-        "success": True,
-        "sign": sign,
-        "text": regional_text,
-        "english_sign": raw_name,
-        "confidence": confidence,
-        "shouldAbstain": False,
-        "target_language": target_lang,
-        "sign_language": sign_lang,
-        "audio": audio_data_url,
-        "alternatives": result.get("alternatives", []),
-        "model_engine": result.get("model_engine", "Indian Sign Language 101 Neural Network (Playlist Trained)"),
-        "message": f"Recognized {sign_lang} Sign: '{sign}' -> Spoken {target_lang.upper()} ({int(confidence * 100)}% confidence)",
+    # 5. Unknown Sign / Low Confidence Abstention
+    return {
+        "success": False,
+        "detected": False,
+        "sign": None,
+        "text": "Unknown sign / अनजाना संकेत",
+        "english_sign": None,
+        "confidence": 0.0,
+        "shouldAbstain": True,
+        "status": "Unknown sign",
+        "target_language": request.target_language or "en",
+        "sign_language": request.sign_language or "ISL",
+        "audio": None,
+        "alternatives": [],
+        "message": "Unknown sign. Gesture does not match any verified target ISL sign."
     }
-    if "lesson" in result:
-        response["lesson"] = result["lesson"]
-        response["lesson_title"] = result.get("lesson_title", f"Lesson {result['lesson']}")
-        response["category"] = result.get("category", "general")
-    return response
 
 @router.post("/sign-to-speech")
 def sign_to_speech(request: SignToVoiceRequest):

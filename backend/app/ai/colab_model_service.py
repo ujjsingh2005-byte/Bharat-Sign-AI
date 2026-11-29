@@ -132,18 +132,25 @@ class ColabModelService:
             prob_map = {cls_name: float(prob) for cls_name, prob in zip(self.classes_, probs)}
 
             # STRICT OUT-OF-DISTRIBUTION (OOD) ABSTENTION:
-            # 1. Idle/Resting hand check: Hand at bottom of screen / waist (wrist Y > 0.85)
+            # 1. Idle/Resting hand check: Hand at bottom of screen / waist (wrist Y > 0.88)
             wrist_y = feature_vals[1]
-            is_idle_or_resting = (wrist_y > 0.85)
+            is_idle_or_resting = (wrist_y > 0.88)
 
-            # 2. Strict Confidence Threshold (>= 0.65) and Margin (>= 0.20)
-            # Unknown gestures only reach diffuse probabilities (0.15 - 0.35 with margin < 0.08)
-            is_known_sign = (top_prob >= 0.48) and (margin >= 0.12) and (not is_idle_or_resting)
+            # 2. Strict Confidence Threshold and Margin
+            is_known_sign = (top_prob >= 0.45) and (margin >= 0.10) and (not is_idle_or_resting)
 
-
+            # 3. Anatomical Verification:
+            # LOUD in ISL is strictly performed at ear/head level (wrist_y <= 0.42).
+            # Hand at torso or chest (wrist_y > 0.42) can NEVER be LOUD.
+            if prediction == "LOUD" and wrist_y > 0.42:
+                if len(sorted_probs) > 1 and second_prob >= 0.40:
+                    second_cls = [c for c, p in prob_map.items() if p == second_prob][0]
+                    prediction = second_cls
+                    top_prob = second_prob
+                else:
+                    is_known_sign = False
 
             if not is_known_sign:
-                # STRICT REJECTION: Do NOT output ANY of the 10 target sign words!
                 return {
                     "success": False,
                     "detected": False,
@@ -157,8 +164,8 @@ class ColabModelService:
                     "status": "Unknown sign",
                     "probabilities": prob_map,
                     "alternatives": [],
-                    "model_engine": "ISL 10-Sign Expanded Model",
-                    "message": "Unknown sign. Gesture does not match any of the 18 target ISL signs."
+                    "model_engine": "Bharat Sign AI Master Model",
+                    "message": "Unknown sign. Gesture does not match any of the verified ISL signs."
                 }
 
             alternatives = [
@@ -167,18 +174,27 @@ class ColabModelService:
                 if prob > 0.10 and cls_name != prediction
             ]
 
-            # Display labels and translation helper across all 17 ISL signs (Greetings + Adjectives)
+            # Complete Master Dictionary for all 30 Supported Signs
             label_map = {
                 "HELLO": {"display": "Hello (हैलो)", "hi": "हैलो", "meaning": "Single Hand Greeting Wave (एक हाथ से हैलो)"},
                 "NAMASTE": {"display": "Namaste (नमस्ते)", "hi": "नमस्ते", "meaning": "Traditional Indian Greeting (Both Hands Joined)"},
+                "THANK_YOU": {"display": "Thank You (धन्यवाद)", "hi": "धन्यवाद", "meaning": "Gratitude / Chin Forward"},
+                "THANK YOU": {"display": "Thank You (धन्यवाद)", "hi": "धन्यवाद", "meaning": "Gratitude / Chin Forward"},
+                "SORRY": {"display": "Sorry (माफ़ कीजिए)", "hi": "माफ़ कीजिए", "meaning": "Apology / Chest Circle"},
+                "PLEASE": {"display": "Please (कृपया)", "hi": "कृपया", "meaning": "Polite Request"},
+                "EAT": {"display": "Eat (खाना)", "hi": "खाना", "meaning": "Eating / Morsel Tap near Mouth"},
+                "DRINK": {"display": "Drink (पीना)", "hi": "पीना", "meaning": "Drinking / Cup Tilt near Mouth"},
+                "WATER": {"display": "Water (पानी)", "hi": "पानी", "meaning": "Water / 3-Finger 'W' Sign"},
+                "YES": {"display": "Yes (हाँ)", "hi": "हाँ", "meaning": "Agreement / Thumbs Up"},
+                "NO": {"display": "No (नहीं)", "hi": "नहीं", "meaning": "Disagreement / Index Wag"},
+                "WHY": {"display": "Why (क्यों)", "hi": "क्यों", "meaning": "Interrogative Question"},
+                "LOVE": {"display": "I Love You (प्यार)", "hi": "प्यार", "meaning": "Affection Gesture"},
                 "NARROW": {"display": "Narrow (संकीर्ण / तंग)", "hi": "तंग", "meaning": "Small Width / Restricted Space"},
                 "LARGE": {"display": "Large / Big (बड़ा / विशाल)", "hi": "बड़ा", "meaning": "Large Size / Big Volume"},
-                "Large": {"display": "Large / Big (बड़ा / विशाल)", "hi": "बड़ा", "meaning": "Large Size / Big Volume"},
-                "Narrow": {"display": "Narrow (संकीर्ण / तंग)", "hi": "तंग", "meaning": "Small Width / Restricted Space"},
                 "SMALL": {"display": "Small / Little (छोटा / सूक्ष्म)", "hi": "छोटा", "meaning": "Small Size / Little"},
                 "SLOW": {"display": "Slow (धीमा / धीरे)", "hi": "धीमा", "meaning": "Slow Motion / Deliberate"},
                 "FAST": {"display": "Fast / Quick (तेज़ / शीघ्र)", "hi": "तेज़", "meaning": "Fast Speed / Quick"},
-                "LOUD": {"display": "Loud (तेज़ / ज़ोरदार)", "hi": "तेज़", "meaning": "High Volume / Loud Noise"},
+                "LOUD": {"display": "Loud (तेज़ / ज़ोरदार)", "hi": "तेज़", "meaning": "High Volume / Loud Noise (Ear Level)"},
                 "QUIET": {"display": "Quiet (शांत)", "hi": "शांत", "meaning": "Silence / Quietness"},
                 "HAPPY": {"display": "Happy (खुश)", "hi": "खुश", "meaning": "Joy / Happiness"},
                 "SAD": {"display": "Sad (उदास / दुखी)", "hi": "उदास", "meaning": "Sorrow / Sadness"},
@@ -211,7 +227,7 @@ class ColabModelService:
                 "status": "Recognized",
                 "probabilities": prob_map,
                 "alternatives": alternatives,
-                "model_engine": "ISL 10-Sign Expanded Model (RandomForest)",
+                "model_engine": "Bharat Sign AI Master Model (RandomForest - 30 Signs)",
                 "message": f"Recognized '{prediction}' ({int(top_prob * 100)}% confidence)",
             }
         except Exception as e:
